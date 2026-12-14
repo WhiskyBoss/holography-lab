@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>全像術實驗室 Holography Lab</title>
+<style>
+:root{--bg:#0b1020;--card:#151c33;--card2:#1b2442;--ink:#eef2ff;--mut:#9fb0d8;--acc:#ffb454;--acc2:#57d7ff;--line:#2a3760;--good:#5eeaa0;--bad:#ff7a90}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC",sans-serif;background:radial-gradient(900px 500px at 80% -10%,#27356b,transparent),var(--bg);color:var(--ink)}
+.wrap{max-width:1020px;margin:0 auto;padding:18px 14px 40px}
+header{padding:22px 4px 8px}h1{margin:0;font-size:clamp(26px,6vw,42px);letter-spacing:.02em}h1 .en{color:var(--acc);font-size:.55em;display:block;margin-top:4px;letter-spacing:.14em;text-transform:uppercase}
+.sub{color:var(--mut);line-height:1.65;max-width:760px}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:16px;padding:16px;margin:14px 0;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:760px){.grid{grid-template-columns:320px 1fr}.imgs{grid-template-columns:repeat(3,1fr)!important}}
+label{display:block;font-size:14px;color:var(--mut);margin:12px 0 4px}label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}select{width:100%;padding:10px;border-radius:10px;background:#0e1530;color:var(--ink);border:1px solid var(--line);font-size:15px}
+.row{display:flex;gap:10px;align-items:center;margin-top:14px}.row label{margin:0;flex:1}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--acc)}
+.imgs{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+figure{margin:0}figcaption{font-size:13px;color:var(--mut);margin-top:6px;line-height:1.5}figcaption b{color:var(--ink)}
+canvas.img{width:100%;aspect-ratio:1;display:block;border-radius:10px;border:1px solid var(--line);background:#000;image-rendering:pixelated}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}@media(min-width:760px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{background:#0e1530;border:1px solid var(--line);border-radius:12px;padding:12px}.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:20px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums}
+.good{color:var(--good)}.bad{color:var(--bad)}
+.note{color:var(--mut);line-height:1.75;font-size:14.5px}.note code{color:var(--acc2)}
+footer{color:var(--mut);font-size:13px;line-height:1.7;border-top:1px solid var(--line);margin-top:22px;padding-top:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>全像術實驗室<span class="en">Holography Lab</span></h1>
+<p class="sub">離軸數位全像（off-axis digital holography）完整鏈路實作：物體場經 Fresnel 傳播到感測面，與傾斜參考波干涉記錄全像圖；再以 FFT 取出 +1 階邊帶、抑制孿生像（twin image）與零階項，逆傳播重建振幅與相位，最後做相位解包裹（phase unwrapping）。全部計算即時在本機完成。</p>
+</header>
+
+<div class="grid">
+<section class="card" aria-label="參數">
+<label for="objType">物體類型</label>
+<select id="objType">
+<option value="blobs" selected>三個高斯光斑（振幅＋相位凸起）</option>
+<option value="disc">圓盤（銳利邊緣，頻寬較寬）</option>
+<option value="bars">雙條紋</option>
+<option value="ring">環形</option>
+</select>
+<label>載波頻率 f<sub>x</sub>（cycles/pixel）<b id="fxVal"></b></label>
+<input type="range" id="fx" min="0.03" max="0.30" step="0.0078125" value="0.1875">
+<label>參考波振幅比 A<sub>r</sub>/A<sub>o,max</sub><b id="refVal"></b></label>
+<input type="range" id="ref" min="0.3" max="3" step="0.1" value="1.2">
+<label>傳播參數 α=λz/Δx²<b id="alphaVal"></b></label>
+<input type="range" id="alpha" min="0" max="80" step="2" value="30">
+<label>相位深度（×π）<b id="depthVal"></b></label>
+<input type="range" id="depth" min="0" max="4" step="0.25" value="2">
+<label>邊帶濾波半徑（FFT bins）<b id="radVal"></b></label>
+<input type="range" id="rad" min="3" max="16" step="1" value="9">
+<div class="row"><input type="checkbox" id="filter" checked><label for="filter">啟用邊帶濾波（孿生像抑制）</label></div>
+<p class="note">把載波頻率拉低，+1 階邊帶會與零階自相關項重疊，重建品質隨即崩壞——這正是離軸全像需要足夠載波分離的原因。</p>
+</section>
+
+<section class="card">
+<div class="imgs">
+<figure><canvas class="img" id="cvObj" width="64" height="64"></canvas><figcaption><b>物體振幅</b> |O(x,y)|</figcaption></figure>
+<figure><canvas class="img" id="cvHolo" width="64" height="64"></canvas><figcaption><b>全像圖</b> I=|O+R|² 干涉條紋</figcaption></figure>
+<figure><canvas class="img" id="cvSpec" width="64" height="64"></canvas><figcaption><b>全像頻譜</b> log|FFT(I)|，零階居中、±1 階分離</figcaption></figure>
+<figure><canvas class="img" id="cvRec" width="64" height="64"></canvas><figcaption><b>重建振幅</b> 邊帶濾波＋逆 Fresnel</figcaption></figure>
+<figure><canvas class="img" id="cvWrap" width="64" height="64"></canvas><figcaption><b>包裹相位</b> arg(O) ∈ (−π, π]</figcaption></figure>
+<figure><canvas class="img" id="cvUnwrap" width="64" height="64"></canvas><figcaption><b>解包裹相位</b> Itoh 路徑積分後</figcaption></figure>
+</div>
+</section>
+</div>
+
+<section class="card">
+<div class="stats">
+<div class="stat"><div class="k">振幅相關係數（重建 vs 真值）</div><div class="v" id="stCorr">–</div></div>
+<div class="stat"><div class="k">相對殘差能量（孿生像＋零階污染）</div><div class="v" id="stRes">–</div></div>
+<div class="stat"><div class="k">解包裹相位 RMSE (rad)</div><div class="v" id="stPhase">–</div></div>
+<div class="stat"><div class="k">干涉條紋週期 (pixel)</div><div class="v" id="stFringe">–</div></div>
+<div class="stat"><div class="k">物體頻寬 B₉₀ (bins)</div><div class="v" id="stB">–</div></div>
+<div class="stat"><div class="k">載波分離 |f<sub>c</sub>| (bins)</div><div class="v" id="stFc">–</div></div>
+<div class="stat"><div class="k">分離條件 f<sub>c</sub> ≥ 3B</div><div class="v" id="stSep">–</div></div>
+<div class="stat"><div class="k">網格 / FFT</div><div class="v">64×64</div></div>
+</div>
+</section>
+
+<section class="card note">
+<h2 style="color:var(--ink);margin-top:0">原理與誠實標示</h2>
+<p>記錄：感測面場為物體場經 Fresnel 傳遞函數 <code>H(u,v)=exp(−iπα(u²+v²))</code>（α=λz/Δx²，已省略全域相位因子）傳播的結果，與參考平面波 <code>R=A_r·exp(−i2π(f_x x+f_y y))</code> 疊加，感測器只記錄強度 <code>I=|O+R|²</code>。展開後含零階項 |O|²+|R|²、+1 階項 O·R*（載波 +f<sub>c</sub>）與孿生像項 O*·R（載波 −f<sub>c</sub>）。</p>
+<p>重建：對 I 做二維 FFT，以圓形遮罩取出 +1 階邊帶並搬回中心，逆 FFT 後乘以逆 Fresnel 傳遞函數，即得物體複數場的估計。關閉濾波時改以參考波直接照明全像圖再逆傳播，孿生像與零階項會污染結果，可由殘差能量看出差異。相位解包裹採用 Itoh 一維路徑積分（先沿列、再沿行），前提是相鄰像素真實相位差小於 π。</p>
+<p>標示：本頁為無雜訊、無像素量化、無感測器飽和的理想化教學模型；物體振幅含 0.25 的均勻底座使相位處處有定義；α 為無因次化參數，未對應特定波長與距離的實體裝置。數值皆由頁面內的真實 FFT 演算法即時算出，非預錄動畫。</p>
+</section>
+
+<footer>免責聲明：本網站為非營利教育用途，內容僅供學習與教學示範，不構成任何光學系統設計或量測建議；實際全像量測需考慮雜訊、量化、光源同調性與校準等因素。</footer>
+</div>
+
+<script>
+(function(){
+'use strict';
+var N=64;
+function wrapToPi(a){while(a>Math.PI)a-=2*Math.PI;while(a<=-Math.PI)a+=2*Math.PI;return a;}
+// iterative radix-2 FFT, in-place, arrays of length n (power of 2)
+function fft1d(re,im,inverse){
+  var n=re.length,i,j,k,len,ang,wr,wi,tr,ti,ur,ui,vr,vi;
+  for(i=1,j=0;i<n;i++){var bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;
+    if(i<j){tr=re[i];re[i]=re[j];re[j]=tr;ti=im[i];im[i]=im[j];im[j]=ti;}}
+  for(len=2;len<=n;len<<=1){
+    ang=(inverse?2:-2)*Math.PI/len;wr=Math.cos(ang);wi=Math.sin(ang);
+    for(i=0;i<n;i+=len){ur=1;ui=0;
+      for(k=0;k<len/2;k++){
+        var a=i+k,b=i+k+len/2;
+        vr=re[b]*ur-im[b]*ui;vi=re[b]*ui+im[b]*ur;
+        re[b]=re[a]-vr;im[b]=im[a]-vi;re[a]+=vr;im[a]+=vi;
+        tr=ur*wr-ui*wi;ui=ur*wi+ui*wr;ur=tr;
+      }}}
+  if(inverse){for(i=0;i<n;i++){re[i]/=n;im[i]/=n;}}
+}
+function fft2(re,im,n,inverse){
+  var x,y,tr,ti;
+  for(y=0;y<n;y++){tr=new Float64Array(n);ti=new Float64Array(n);
+    for(x=0;x<n;x++){tr[x]=re[y*n+x];ti[x]=im[y*n+x];}
+    fft1d(tr,ti,inverse);
+    for(x=0;x<n;x++){re[y*n+x]=tr[x];im[y*n+x]=ti[x];}}
+  for(x=0;x<n;x++){tr=new Float64Array(n);ti=new Float64Array(n);
+    for(y=0;y<n;y++){tr[y]=re[y*n+x];ti[y]=im[y*n+x];}
+    fft1d(tr,ti,inverse);
+    for(y=0;y<n;y++){re[y*n+x]=tr[y];im[y*n+x]=ti[y];}}
+}
+// Fresnel propagation: multiply spectrum by exp(-i*pi*alpha*(u^2+v^2)), u,v cycles/pixel
+function fresnel(re,im,n,alpha){
+  var R=Float64Array.from(re),I=Float64Array.from(im);
+  fft2(R,I,n,false);
+  for(var y=0;y<n;y++)for(var x=0;x<n;x++){
+    var u=(x<=n/2?x:x-n)/n,v=(y<=n/2?y:y-n)/n;
+    var ph=-Math.PI*alpha*(u*u+v*v),c=Math.cos(ph),s=Math.sin(ph),idx=y*n+x;
+    var a=R[idx]*c-I[idx]*s,b=R[idx]*s+I[idx]*c;R[idx]=a;I[idx]=b;
+  }
+  fft2(R,I,n,true);
+  return{re:R,im:I};
+}
+function makeObject(type,n,depth){
+  var amp=new Float64Array(n*n),phase=new Float64Array(n*n),re=new Float64Array(n*n),im=new Float64Array(n*n);
+  for(var y=0;y<n;y++)for(var x=0;x<n;x++){
+    var dx=x-n/2+0.5,dy=y-n/2+0.5,r=Math.sqrt(dx*dx+dy*dy),a=0.25,p=0;
+    if(type==='disc'){a+=0.75/(1+Math.exp((r-13)/1.2));p=depth*Math.exp(-(r*r)/(2*10*10));}
+    else if(type==='bars'){a+=0.7*Math.exp(-Math.pow(dx+9,2)/(2*3.2*3.2))*Math.exp(-dy*dy/(2*15*15))
+                             +0.7*Math.exp(-Math.pow(dx-9,2)/(2*3.2*3.2))*Math.exp(-dy*dy/(2*15*15));
+      p=depth*0.6*Math.exp(-(dx*dx+dy*dy)/(2*13*13));}
+    else if(type==='ring'){a+=0.75*Math.exp(-Math.pow(r-13,2)/(2*2.6*2.6));p=depth*Math.exp(-(r*r)/(2*12*12));}
+    else{ // blobs
+      a+=0.75*Math.exp(-(Math.pow(dx+10,2)+Math.pow(dy+6,2))/(2*5*5))
+        +0.65*Math.exp(-(Math.pow(dx-11,2)+Math.pow(dy-4,2))/(2*4.2*4.2))
+        +0.55*Math.exp(-(Math.pow(dx-1,2)+Math.pow(dy-13,2))/(2*3.6*3.6));
+      p=depth*Math.exp(-(dx*dx+dy*dy)/(2*11*11));
+    }
+    var i=y*n+x;amp[i]=a;phase[i]=p;re[i]=a*Math.cos(p);im[i]=a*Math.sin(p);
+  }
+  return{amp:amp,phase:phase,re:re,im:im};
+}
+function recordHologram(obj,n,alpha,fx,fy,refAmp){
+  var holo=fresnel(obj.re,obj.im,n,alpha);
+  var I=new Float64Array(n*n);
+  for(var y=0;y<n;y++)for(var x=0;x<n;x++){
+    var ph=-2*Math.PI*(fx*x+fy*y);
+    var rr=refAmp*Math.cos(ph),ri=refAmp*Math.sin(ph),i=y*n+x;
+    var sr=holo.re[i]+rr,si=holo.im[i]+ri;I[i]=sr*sr+si*si;
+  }
+  return{intensity:I,field:holo};
+}
+// bandwidth: radius (bins) containing 90% of spectral energy of hologram-plane object field
+function bandwidth90(field,n){
+  var R=Float64Array.from(field.re),I=Float64Array.from(field.im);
+  fft2(R,I,n,false);
+  var tot=0,byR=new Float64Array(n);
+  for(var y=0;y<n;y++)for(var x=0;x<n;x++){
+    var u=x<=n/2?x:x-n,v=y<=n/2?y:y-n,r=Math.round(Math.sqrt(u*u+v*v)),e=R[y*n+x]*R[y*n+x]+I[y*n+x]*I[y*n+x];
+    tot+=e;if(r<n)byR[r]+=e;
+  }
+  var cum=0;for(var r2=0;r2<n;r2++){cum+=byR[r2];if(cum>=0.90*tot)return r2;}
+  return n-1;
+}
+function reconstruct(intensity,n,alpha,fx,fy,refAmp,filterOn,radius){
+  var est;
+  if(filterOn){
+    var R=Float64Array.from(intensity),I=new Float64Array(n*n);
+    fft2(R,I,n,false);
+    var cx=Math.round(fx*n),cy=Math.round(fy*n);
+    var oR=new Float64Array(n*n),oI=new Float64Array(n*n);
+    for(var y=0;y<n;y++)for(var x=0;x<n;x++){
+      var u=x<=n/2?x:x-n,v=y<=n/2?y:y-n;
+      var du=u-cx,dv=v-cy;
+      if(du*du+dv*dv<=radius*radius){
+        var tx=((du%n)+n)%n,ty=((dv%n)+n)%n;
+        oR[ty*n+tx]=R[y*n+x]/refAmp;oI[ty*n+tx]=I[y*n+x]/refAmp;
+      }
+    }
+    fft2(oR,oI,n,true);
+    est=fresnel(oR,oI,n,-alpha);
+  }else{
+    // direct illumination by reference wave, then back-propagate (twin + zero order remain)
+    var uR=new Float64Array(n*n),uI=new Float64Array(n*n);
+    for(var y2=0;y2<n;y2++)for(var x2=0;x2<n;x2++){
+      var ph=-2*Math.PI*(fx*x2+fy*y2),i=y2*n+x2;
+      uR[i]=intensity[i]*Math.cos(ph)/refAmp;uI[i]=intensity[i]*Math.sin(ph)/refAmp;
+    }
+    est=fresnel(uR,uI,n,-alpha);
+  }
+  return est;
+}
+function unwrap2D(wrapped,n){
+  var out=new Float64Array(n*n),x,y;
+  out[0]=wrapped[0];
+  for(x=1;x<n;x++)out[x]=out[x-1]+wrapToPi(wrapped[x]-wrapped[x-1]);
+  for(y=1;y<n;y++)for(x=0;x<n;x++){
+    var i=y*n+x;out[i]=out[i-n]+wrapToPi(wrapped[i]-wrapped[i-n]);
+  }
+  return out;
+}
+function correlation(a,b){
+  var n=a.length,ma=0,mb=0,i;
+  for(i=0;i<n;i++){ma+=a[i];mb+=b[i];}ma/=n;mb/=n;
+  var sab=0,saa=0,sbb=0;
+  for(i=0;i<n;i++){var da=a[i]-ma,db=b[i]-mb;sab+=da*db;saa+=da*da;sbb+=db*db;}
+  return (saa>0&&sbb>0)?sab/Math.sqrt(saa*sbb):0;
+}
+function runExperiment(p){
+  p=p||{};
+  var n=p.n||N,type=p.type||'blobs',alpha=(p.alpha!=null?p.alpha:30),
+      fx=(p.fx!=null?p.fx:0.1875),fy=(p.fy!=null?p.fy:0.0625),
+      refAmp=(p.refAmp!=null?p.refAmp:1.2),depth=(p.depth!=null?p.depth:2*Math.PI),
+      filterOn=(p.filterOn!=null?p.filterOn:true),radius=(p.radius!=null?p.radius:9);
+  var obj=makeObject(type,n,depth);
+  var rec=recordHologram(obj,n,alpha,fx,fy,refAmp);
+  var est=reconstruct(rec.intensity,n,alpha,fx,fy,refAmp,filterOn,radius);
+  var ampEst=new Float64Array(n*n),wrapped=new Float64Array(n*n),i;
+  for(i=0;i<n*n;i++){ampEst[i]=Math.hypot(est.re[i],est.im[i]);wrapped[i]=Math.atan2(est.im[i],est.re[i]);}
+  var unwrapped=unwrap2D(wrapped,n);
+  // residual after optimal complex scale fit est ~ c*obj
+  var numR=0,numI=0,den=0;
+  for(i=0;i<n*n;i++){numR+=est.re[i]*obj.re[i]+est.im[i]*obj.im[i];
+    numI+=est.im[i]*obj.re[i]-est.re[i]*obj.im[i];
+    den+=obj.re[i]*obj.re[i]+obj.im[i]*obj.im[i];}
+  var cR=numR/den,cI=numI/den,res=0;
+  for(i=0;i<n*n;i++){var dr=est.re[i]-(cR*obj.re[i]-cI*obj.im[i]);
+    var di=est.im[i]-(cR*obj.im[i]+cI*obj.re[i]);res+=dr*dr+di*di;}
+  var residualRatio=res/den;
+  // phase RMSE where amplitude meaningful, after removing mean offset
+  var maxA=0;for(i=0;i<n*n;i++)if(obj.amp[i]>maxA)maxA=obj.amp[i];
+  var offs=[],idxs=[];
+  for(i=0;i<n*n;i++)if(obj.amp[i]>0.35*maxA){idxs.push(i);offs.push(unwrapped[i]-obj.phase[i]);}
+  var mo=0;offs.forEach(function(v){mo+=v;});mo/=Math.max(1,offs.length);
+  var se=0;offs.forEach(function(v){se+=(v-mo)*(v-mo);});
+  var phaseRmse=Math.sqrt(se/Math.max(1,offs.length));
+  var B=bandwidth90(rec.field,n);
+  var fcBins=Math.hypot(fx,fy)*n;
+  // spectrum magnitude (fftshifted, log) for display
+  var sR=Float64Array.from(rec.intensity),sI=new Float64Array(n*n);
+  fft2(sR,sI,n,false);
+  var spec=new Float64Array(n*n);
+  for(var y=0;y<n;y++)for(var x=0;x<n;x++){
+    var sx=(x+n/2)%n,sy=(y+n/2)%n;
+    spec[y*n+x]=Math.log1p(Math.hypot(sR[sy*n+sx],sI[sy*n+sx]));
+  }
+  return{n:n,obj:obj,intensity:rec.intensity,spectrum:spec,ampEst:ampEst,
+    wrapped:wrapped,unwrapped:unwrapped,corrAmp:correlation(ampEst,obj.amp),
+    residualRatio:residualRatio,phaseRmse:phaseRmse,bandwidth:B,carrierBins:fcBins,
+    separationOk:fcBins>=3*B,fringePeriod:1/Math.hypot(fx,fy),
+    params:{type:type,alpha:alpha,fx:fx,fy:fy,refAmp:refAmp,depth:depth,filterOn:filterOn,radius:radius}};
+}
+/* ---------- UI ---------- */
+function ctxOf(id){var c=document.getElementById(id);if(!c||!c.getContext)return null;
+  try{return c.getContext('2d');}catch(e){return null;}}
+function drawGray(id,data,n,lo,hi,invert){
+  var ctx=ctxOf(id);if(!ctx||!ctx.createImageData)return;
+  var img=ctx.createImageData(n,n),i;
+  var mn=lo,mx=hi;
+  if(mn==null){mn=Infinity;mx=-Infinity;for(i=0;i<n*n;i++){if(data[i]<mn)mn=data[i];if(data[i]>mx)mx=data[i];}}
+  for(i=0;i<n*n;i++){
+    var t=(data[i]-mn)/((mx-mn)||1);t=Math.max(0,Math.min(1,t));if(invert)t=1-t;
+    // amber-teal colormap
+    img.data[i*4]=Math.round(20+235*Math.pow(t,1.6));
+    img.data[i*4+1]=Math.round(30+200*t);
+    img.data[i*4+2]=Math.round(70+160*(1-t)*t*2);
+    img.data[i*4+3]=255;
+  }
+  ctx.putImageData(img,0,0);
+}
+function $(id){return document.getElementById(id);}
+function update(){
+  var fx=parseFloat($('fx').value),ref=parseFloat($('ref').value),
+      alpha=parseFloat($('alpha').value),depthPi=parseFloat($('depth').value),
+      rad=parseInt($('rad').value,10),type=$('objType').value,filterOn=$('filter').checked;
+  $('fxVal').textContent=fx.toFixed(3);
+  $('refVal').textContent=ref.toFixed(1);
+  $('alphaVal').textContent=alpha;
+  $('depthVal').textContent=depthPi.toFixed(2)+'π';
+  $('radVal').textContent=rad;
+  var r=runExperiment({type:type,fx:fx,fy:Math.round(fx*N/3)/N,refAmp:ref,alpha:alpha,
+    depth:depthPi*Math.PI,filterOn:filterOn,radius:rad});
+  // (fy snapped to an integer FFT bin above)
+  drawGray('cvObj',r.obj.amp,r.n,0,1.05);
+  drawGray('cvHolo',r.intensity,r.n);
+  drawGray('cvSpec',r.spectrum,r.n);
+  drawGray('cvRec',r.ampEst,r.n,0,1.05);
+  drawGray('cvWrap',r.wrapped,r.n,-Math.PI,Math.PI);
+  drawGray('cvUnwrap',r.unwrapped,r.n);
+  $('stCorr').textContent=r.corrAmp.toFixed(3);
+  $('stCorr').className='v '+(r.corrAmp>0.9?'good':(r.corrAmp>0.6?'':'bad'));
+  $('stRes').textContent=r.residualRatio.toFixed(3);
+  $('stRes').className='v '+(r.residualRatio<0.1?'good':(r.residualRatio<0.5?'':'bad'));
+  $('stPhase').textContent=r.phaseRmse.toFixed(3);
+  $('stFringe').textContent=r.fringePeriod.toFixed(2);
+  $('stB').textContent=r.bandwidth;
+  $('stFc').textContent=r.carrierBins.toFixed(1);
+  $('stSep').textContent=r.separationOk?'✓ 滿足':'✗ 重疊';
+  $('stSep').className='v '+(r.separationOk?'good':'bad');
+  return r;
+}
+['fx','ref','alpha','depth','rad','objType','filter'].forEach(function(id){
+  var el=$(id);if(el)el.addEventListener('input',update);
+});
+if($('fx'))update();
+window.__app={N:N,fft1d:fft1d,fft2:fft2,fresnel:fresnel,makeObject:makeObject,
+  recordHologram:recordHologram,reconstruct:reconstruct,unwrap2D:unwrap2D,
+  wrapToPi:wrapToPi,correlation:correlation,bandwidth90:bandwidth90,
+  runExperiment:runExperiment,update:update};
+})();
+</script>
+</body>
+</html>
